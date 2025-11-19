@@ -1,0 +1,141 @@
+/************ AGRISENSE 2.0 - HYBRID IoT IRRIGATION ************/
+#define BLYNK_TEMPLATE_ID "TMPL3EnRGM2Z"
+#define BLYNK_TEMPLATE_NAME "AgriSense 2.0"
+#define BLYNK_AUTH_TOKEN "5W4W1p1wTJFsLAm2HyGJr9xooTug91Lr"
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <DHT.h>
+#include <LiquidCrystal_I2C.h>
+
+// ----------- BLYNK & WIFI -----------  
+char auth[] = BLYNK_AUTH_TOKEN;
+char ssid[] = "OM";
+char pass[] = "catchmefirst";
+
+// ----------- PIN DEFINITIONS -----------  
+#define DHTPIN 14
+#define DHTTYPE DHT22
+#define SOILPIN 34
+#define RELAYPIN 26
+
+// ----------- SENSOR OBJECTS -----------  
+DHT dht(DHTPIN, DHTTYPE);
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// ----------- VARIABLES -----------  
+int soilValue;
+float temperature, humidity;
+int threshold = 1850;  // Default threshold
+bool pumpState = false;
+bool autoMode = true;  // true = Auto, false = Manual
+bool wifiConnected = false;
+
+// ----------- BLYNK VIRTUAL PINS -----------  
+#define VPIN_SOIL       V1
+#define VPIN_TEMP       V2
+#define VPIN_HUM        V3
+#define VPIN_PUMP       V4
+#define VPIN_THRESH     V5
+#define VPIN_MODE       V6
+
+// ----------- BLYNK WRITE FUNCTIONS -----------  
+BLYNK_WRITE(VPIN_THRESH) {
+  threshold = param.asInt();
+  Serial.print("Threshold set to: ");
+  Serial.println(threshold);
+}
+
+BLYNK_WRITE(VPIN_PUMP) {
+  if (!autoMode) {
+    pumpState = param.asInt();
+    digitalWrite(RELAYPIN, pumpState);
+  }
+}
+
+BLYNK_WRITE(VPIN_MODE) {
+  autoMode = param.asInt();
+  Serial.print("Mode changed to: ");
+  Serial.println(autoMode ? "AUTO" : "MANUAL");
+}
+
+// ----------- SETUP -----------  
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+  lcd.init();
+  lcd.backlight();
+
+  pinMode(RELAYPIN, OUTPUT);
+  digitalWrite(RELAYPIN, LOW);
+
+  lcd.setCursor(0, 0);
+  lcd.print("AgriSense 2.0");
+  lcd.setCursor(0, 1);
+  lcd.print("Connecting...");
+  delay(1500);
+  lcd.clear();
+
+  // Connect Wi-Fi (non-blocking)
+  WiFi.begin(ssid, pass);
+}
+
+// ----------- MAIN LOOP -----------  
+void loop() {
+  // Check Wi-Fi connection
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!wifiConnected) {
+      Serial.println("Wi-Fi Connected");
+      wifiConnected = true;
+      Blynk.config(auth);  // Configure Blynk without blocking
+      Blynk.connect();     // Try connecting to Blynk
+    }
+    Blynk.run();  // Only run Blynk if Wi-Fi is available
+  } else {
+    if (wifiConnected) {
+      Serial.println("Wi-Fi Disconnected. Running offline mode.");
+      wifiConnected = false;
+    }
+  }
+
+  // Sensor readings
+  soilValue = analogRead(SOILPIN);
+  temperature = dht.readTemperature();
+  humidity = dht.readHumidity();
+
+  // Auto mode logic
+  if (autoMode) {
+    if (soilValue > threshold) {
+      digitalWrite(RELAYPIN, HIGH);
+      pumpState = true;
+    } else {
+      digitalWrite(RELAYPIN, LOW);
+      pumpState = false;
+    }
+  }
+
+  // Update Blynk only if connected
+  if (wifiConnected) {
+    Blynk.virtualWrite(VPIN_SOIL, soilValue);
+    Blynk.virtualWrite(VPIN_TEMP, temperature);
+    Blynk.virtualWrite(VPIN_HUM, humidity);
+    Blynk.virtualWrite(VPIN_PUMP, pumpState);
+    Blynk.virtualWrite(VPIN_THRESH, threshold);
+  }
+
+  // LCD Display
+  lcd.setCursor(0, 0);
+  lcd.print("T:");
+  lcd.print(String(temperature, 1));
+  lcd.print("C H:");
+  lcd.print(String(humidity, 0));
+  lcd.print("%");
+
+  lcd.setCursor(0, 1);
+  lcd.print("Soil:");
+  lcd.print(soilValue);
+  if (pumpState) lcd.print(" ON ");
+  else lcd.print(" OFF");
+
+  delay(5000); // shorter delay for more responsive offline display
+}
